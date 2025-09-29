@@ -48,6 +48,8 @@ SCREENSHOT_ENCRYPTION_KEY=use_openssl_rand_hex_32
 
 > `SCREENSHOT_ENCRYPTION_KEY` 可透過 `openssl rand -hex 32` 產生，供 electron-mcp 在本機加密螢幕截圖使用。
 
+詳細的貢獻指南請參考 [AGENTS.md](AGENTS.md)。
+
 ### 使用 electron-mcp 進行遠端 DevTools
 
 1. 啟動應用程式：
