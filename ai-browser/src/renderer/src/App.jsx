@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import './style.css';
 
 function App() {
@@ -7,11 +7,12 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [chatHistory, setChatHistory] = useState([
-    { type: 'assistant', content: '💬 准备好帮助您浏览网页了！' }
+    { id: 'welcome', type: 'assistant', content: '💬 准备好帮助您浏览网页了！' }
   ]);
   const webviewRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const chatEndRef = useRef(null);
+  const lastAgentUrlRef = useRef('');
 
   // 热门网站
   const newsSites = [
@@ -24,6 +25,28 @@ function App() {
     { name: '新浪新闻', url: 'https://news.sina.com.cn' },
     { name: '抖音', url: 'https://www.douyin.com' }
   ];
+
+  const loadSite = useCallback((siteUrl) => {
+    setUrl(siteUrl);
+    const webview = webviewRef.current;
+    if (webview) {
+      webview.src = siteUrl;
+    }
+  }, []);
+
+  const ensurePageLoaded = useCallback((targetUrl) => {
+    if (!targetUrl) return;
+    if (lastAgentUrlRef.current && lastAgentUrlRef.current === targetUrl) {
+      lastAgentUrlRef.current = '';
+      return;
+    }
+    const webview = webviewRef.current;
+    const activeUrl = webview?.src;
+    if (activeUrl !== targetUrl) {
+      loadSite(targetUrl);
+    }
+    lastAgentUrlRef.current = '';
+  }, [loadSite]);
 
   // Initialize webview when component mounts
   useEffect(() => {
@@ -44,9 +67,14 @@ function App() {
 
     const handleFailLoad = (e) => {
       console.error('加载失败:', e);
-      setChatHistory(prev => [...prev, { 
-        type: 'assistant', 
-        content: `❌ 页面加载失败` 
+      if (!e?.isMainFrame || e.errorCode === -3) {
+        return;
+      }
+      const description = e.errorDescription || '页面加载失败';
+      setChatHistory(prev => [...prev, {
+        id: `assistant-fail-${Date.now()}`,
+        type: 'assistant',
+        content: `❌ ${description}`
       }]);
     };
 
@@ -72,14 +100,44 @@ function App() {
     };
   }, []);
 
-  // Navigate to a website
-  const loadSite = (siteUrl) => {
-    setUrl(siteUrl);
-    const webview = webviewRef.current;
-    if (webview) {
-      webview.src = siteUrl;
-    }
-  };
+  // Listen for agent progress events from the main process
+  useEffect(() => {
+    if (!window.api?.onAgentEvent) return undefined;
+
+    const removeListener = window.api.onAgentEvent((event) => {
+      if (!event) return;
+      if (event.type === 'status') {
+        setChatHistory((prev) => {
+          if (!event.message) {
+            setLoading(false);
+            return prev.filter((msg) => msg.id !== 'agent-status');
+          }
+
+          const statusMessage = {
+            id: 'agent-status',
+            type: 'assistant',
+            content: event.message
+          };
+
+          const existingIndex = prev.findIndex((msg) => msg.id === 'agent-status');
+          if (existingIndex >= 0) {
+            const updated = [...prev];
+            updated[existingIndex] = statusMessage;
+            return updated;
+          }
+          return [...prev, statusMessage];
+        });
+        return;
+      }
+
+      if (event.type === 'navigate' && event.url) {
+        lastAgentUrlRef.current = event.url;
+        loadSite(event.url);
+      }
+    });
+
+    return () => removeListener?.();
+  }, [loadSite]);
 
   // Get page content from webview
   const getPageContent = async () => {
@@ -163,7 +221,7 @@ function App() {
     if (!query.trim()) return;
     
     // 添加用户消息到历史
-    const userMessage = { type: 'user', content: query };
+    const userMessage = { id: `user-${Date.now()}`, type: 'user', content: query };
     setChatHistory(prev => [...prev, userMessage]);
     
     setLoading(true);
@@ -203,29 +261,31 @@ function App() {
         case 'extract':
         case 'answer':
           assistantResponse = aiResponse.content || '暂无响应';
-          // 如果 AI 导航到了新页面，同步更新前端 webview
-          if (aiResponse.url && aiResponse.url !== currentUrl) {
-            loadSite(aiResponse.url);
+          if (aiResponse.url) {
+            ensurePageLoaded(aiResponse.url);
           }
           break;
           
         default:
           assistantResponse = aiResponse.content || JSON.stringify(aiResponse);
       }
-      
+
       // 添加助手响应到历史
       if (assistantResponse) {
-        setChatHistory(prev => [...prev, { type: 'assistant', content: assistantResponse }]);
+        setChatHistory(prev => {
+          const withoutStatus = prev.filter(msg => msg.id !== 'agent-status');
+          return [...withoutStatus, { id: `assistant-${Date.now()}`, type: 'assistant', content: assistantResponse }];
+        });
       }
       
       // Clear query after successful execution
       setQuery('');
       
     } catch (error) {
-      setChatHistory(prev => [...prev, { 
-        type: 'assistant', 
-        content: '❌ 错误：命令处理失败' 
-      }]);
+      setChatHistory(prev => [
+        ...prev.filter(msg => msg.id !== 'agent-status'),
+        { id: `assistant-error-${Date.now()}`, type: 'assistant', content: '❌ 错误：命令处理失败' }
+      ]);
       console.error('查询错误:', error);
     } finally {
       setLoading(false);
@@ -285,7 +345,7 @@ function App() {
         <h3>🤖 AI 浏览器助手</h3>
         <div className="chat-history">
           {chatHistory.map((msg, index) => (
-            <div key={index} className={`chat-message ${msg.type}`}>
+            <div key={msg.id ?? index} className={`chat-message ${msg.type}`}>
               <span className="message-label">
                 {msg.type === 'user' ? '👤 您：' : '🤖 助手：'}
               </span>

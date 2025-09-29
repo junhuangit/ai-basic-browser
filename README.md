@@ -43,7 +43,23 @@ npm run build
 建立 `.env` 檔案並加入您的 API 金鑰：
 ```
 GOOGLE_GENERATIVE_AI_API_KEY=your_api_key_here
+SCREENSHOT_ENCRYPTION_KEY=use_openssl_rand_hex_32
 ```
+
+> `SCREENSHOT_ENCRYPTION_KEY` 可透過 `openssl rand -hex 32` 產生，供 electron-mcp 在本機加密螢幕截圖使用。
+
+### 使用 electron-mcp 進行遠端 DevTools
+
+1. 啟動應用程式：
+   ```bash
+   npm run dev
+   ```
+2. 另開終端啟動 MCP 服務（會讀取 `.env` 中的 `SCREENSHOT_ENCRYPTION_KEY`）：
+   ```bash
+   npm run mcp
+   ```
+3. 在支援 Model Context Protocol (MCP) 的客戶端中連線到 `electron-mcp-server`，即可使用 `get_electron_window_info`、`take_screenshot` 等工具調試。
+   - 若需要不同的 CDP 端點，可在 `.env` 增加 `CHROMIUM_ENDPOINT=ws://127.0.0.1:9222` 以覆寫預設值。
 
 ## 課程背景
 
